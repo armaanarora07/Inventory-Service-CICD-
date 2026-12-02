@@ -5,6 +5,10 @@ LOG_FILE="verificationlog.txt"
 CLUSTER_NAME="local-cicd"
 CONTAINER_NAME="test-inventory"
 IMAGE_TAG="inventory-service:1.0.0-local"
+TOOLS_DIR="${HOME}/.local/tools"
+BIN_DIR="${HOME}/.local/bin"
+
+export PATH="${BIN_DIR}:${TOOLS_DIR}/maven/bin:${TOOLS_DIR}/gh/bin:/usr/local/sdkman/candidates/maven/current/bin:${PATH}"
 
 cleanup() {
   docker rm -f "${CONTAINER_NAME}" >/dev/null 2>&1 || true
@@ -18,31 +22,51 @@ if [ "${CURRENT_BRANCH}" != "main" ]; then
   exit 1
 fi
 
-# Auto-install mvn / gh in Codespaces or Debian/Ubuntu DevContainers if missing
-if ! command -v mvn >/dev/null 2>&1 || ! command -v gh >/dev/null 2>&1; then
-  if command -v apt-get >/dev/null 2>&1; then
-    echo "Installing missing CLI tools (mvn / gh)..."
-    sudo apt-get update -qq
-    if ! command -v mvn >/dev/null 2>&1; then
-      sudo apt-get install -y -qq maven
-    fi
-    if ! command -v gh >/dev/null 2>&1; then
-      if apt-cache show gh >/dev/null 2>&1; then
-        sudo apt-get install -y -qq gh
-      else
-        sudo mkdir -p -m 755 /etc/apt/keyrings
-        curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg | sudo tee /etc/apt/keyrings/githubcli-archive-keyring.gpg >/dev/null
-        sudo chmod go+r /etc/apt/keyrings/githubcli-archive-keyring.gpg
-        echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" | sudo tee /etc/apt/sources.list.d/github-cli.list >/dev/null
-        sudo apt-get update -qq && sudo apt-get install -y -qq gh
-      fi
-    fi
-  fi
+ARCH=$(uname -m)
+case "${ARCH}" in
+  x86_64|amd64) ARCH="amd64" ;;
+  aarch64|arm64) ARCH="arm64" ;;
+  *) echo "ERROR: Unsupported architecture: ${ARCH}"; exit 1 ;;
+esac
+
+mkdir -p "${TOOLS_DIR}" "${BIN_DIR}"
+
+if ! command -v mvn >/dev/null 2>&1; then
+  echo "Installing Apache Maven 3.9.9 into ${TOOLS_DIR}/maven..."
+  MVN_URL="https://archive.apache.org/dist/maven/maven-3/3.9.9/binaries/apache-maven-3.9.9-bin.tar.gz"
+  curl -fsSL "${MVN_URL}" -o /tmp/maven.tar.gz
+  rm -rf "${TOOLS_DIR}/maven"
+  mkdir -p "${TOOLS_DIR}/maven"
+  tar -xzf /tmp/maven.tar.gz -C "${TOOLS_DIR}/maven" --strip-components=1
+  rm -f /tmp/maven.tar.gz
+fi
+
+if ! command -v gh >/dev/null 2>&1; then
+  echo "Installing GitHub CLI into ${TOOLS_DIR}/gh..."
+  GH_VER="2.65.0"
+  GH_URL="https://github.com/cli/cli/releases/download/v${GH_VER}/gh_${GH_VER}_linux_${ARCH}.tar.gz"
+  curl -fsSL "${GH_URL}" -o /tmp/gh.tar.gz
+  rm -rf "${TOOLS_DIR}/gh"
+  mkdir -p "${TOOLS_DIR}/gh"
+  tar -xzf /tmp/gh.tar.gz -C "${TOOLS_DIR}/gh" --strip-components=1
+  rm -f /tmp/gh.tar.gz
+fi
+
+if ! command -v kubectl >/dev/null 2>&1; then
+  echo "Installing kubectl into ${BIN_DIR}..."
+  KUBE_VER=$(curl -fsSL https://dl.k8s.io/release/stable.txt)
+  curl -fsSL "https://dl.k8s.io/release/${KUBE_VER}/bin/linux/${ARCH}/kubectl" -o "${BIN_DIR}/kubectl"
+  chmod +x "${BIN_DIR}/kubectl"
+fi
+
+if ! command -v k3d >/dev/null 2>&1; then
+  echo "Installing k3d into ${BIN_DIR}..."
+  curl -fsSL https://raw.githubusercontent.com/k3d-io/k3d/main/install.sh | USE_SUDO=false K3D_INSTALL_DIR="${BIN_DIR}" bash
 fi
 
 for cmd in mvn docker kubectl k3d gh curl sed; do
   if ! command -v "${cmd}" >/dev/null 2>&1; then
-    echo "ERROR: '${cmd}' is not installed."
+    echo "ERROR: '${cmd}' is not installed (PATH=${PATH})."
     exit 1
   fi
 done
