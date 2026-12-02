@@ -28,7 +28,7 @@ public class InventoryApplication {
         String version = System.getenv().getOrDefault("APP_VERSION", "1.0.0-local");
         return Map.of(
             "service", "inventory-service",
-            "status", "OPERATIONAL",
+            "status", "DEGRADED",
             "version", version
         );
     }
