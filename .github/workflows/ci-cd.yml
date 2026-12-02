@@ -8,7 +8,7 @@ on:
 
 env:
   REGISTRY: ghcr.io
-  IMAGE_NAME: ${{ github.repository }}
+  IMAGE_NAME: ${{ github.repository_owner }}/inventory-service
 
 jobs:
   unit-test:
@@ -48,19 +48,35 @@ jobs:
       - name: Build and Push Multi-Stage Image
         run: |
           IMAGE_URI="${REGISTRY}/${IMAGE_NAME,,}:${{ steps.vars.outputs.short_sha }}"
-          docker build -t "${IMAGE_URI}" .
+          docker build --label "org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}" -t "${IMAGE_URI}" .
           docker push "${IMAGE_URI}"
 
   deploy-k3d:
     name: "Stage 3: Rolling Deployment & Smoke Verification"
     needs: build-and-push
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
     steps:
       - uses: actions/checkout@v4
       - name: Provision Ephemeral k3d Kubernetes Cluster
         run: |
           curl -s https://raw.githubusercontent.com/k3d-io/k3d/main/install.sh | bash
           k3d cluster create cicd-lab -p "8081:30080@server:0" --wait
+      - name: Authenticate with GitHub Container Registry (GHCR)
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Pull and Import Image into k3d Cluster
+        env:
+          IMAGE_URI: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ needs.build-and-push.outputs.short_sha }}
+        run: |
+          IMAGE_LOWER=$(echo "${IMAGE_URI}" | tr '[:upper:]' '[:lower:]')
+          docker pull "${IMAGE_LOWER}"
+          k3d image import "${IMAGE_LOWER}" -c cicd-lab
       - name: Deploy Application & Verify Rollout Status
         env:
           IMAGE_URI: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ needs.build-and-push.outputs.short_sha }}
